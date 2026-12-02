@@ -2,13 +2,16 @@ import AVFoundation
 import AVKit
 import SwiftUI
 
-@MainActor final class ExternalPlaybackSession: ObservableObject {
+@MainActor final class ExternalPlaybackSession: ObservableObject, Identifiable {
+    let id = UUID()
     let player: AVPlayer
     let video: ExternalVideo
     private let store: ExternalVideoStore
     @Published var speed: Float = 1
     @Published var duration: Double = 0
     @Published var errorMessage = ""
+    @Published private(set) var loading = false
+    private var startupTask: Task<Void, Never>?
     private var observer: Any?
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
@@ -19,8 +22,20 @@ import SwiftUI
         player = AVPlayer(url: video.url)
     }
 
+    func begin() {
+        guard startupTask == nil, !active else { return }
+        // The session owns preparation, so SwiftUI/fullscreen transitions cannot cancel it.
+        startupTask = Task { [weak self] in
+            guard let self else { return }
+            await self.start()
+        }
+    }
+
     func start() async {
         guard !active else { return }; active = true
+        loading = true
+        errorMessage = ""
+        defer { loading = false; startupTask = nil }
         guard let item = player.currentItem else { errorMessage = "Файл недоступен"; return }
         statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             if item.status == .failed { Task { @MainActor [weak self] in self?.errorMessage = "Видео не удалось открыть. Проверь подключение флешки и формат файла." } }
@@ -56,6 +71,7 @@ import SwiftUI
     }
 
     func stop() {
+        startupTask?.cancel(); startupTask = nil
         active = false; saveProgress(); player.pause()
         if let observer { player.removeTimeObserver(observer); self.observer = nil }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver); self.endObserver = nil }
@@ -67,11 +83,11 @@ import SwiftUI
 struct ExternalWatchScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var playback: ExternalPlaybackSession
+    @ObservedObject private var playback: ExternalPlaybackSession
     let video: ExternalVideo
 
     init(session: ExternalPlaybackSession) {
-        self.video = session.video; _playback = StateObject(wrappedValue: session)
+        self.video = session.video; self.playback = session
     }
 
     var body: some View {
@@ -92,6 +108,11 @@ struct ExternalWatchScreen: View {
             ZStack {
                 Color.black
                 NativeExternalPlayer(player: playback.player)
+                if playback.loading && playback.errorMessage.isEmpty {
+                    ProgressView("Открываем видео…").tint(.white).foregroundStyle(.white)
+                        .padding(16).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+                        .allowsHitTesting(false)
+                }
                 if !playback.errorMessage.isEmpty { VStack(spacing: 12) { Image(systemName: "exclamationmark.triangle").font(.largeTitle); Text(playback.errorMessage).multilineTextAlignment(.center); Button("Закрыть") { dismiss() }.buttonStyle(.borderedProminent) }.padding(24).background(.black.opacity(0.9)) }
             }
             if !landscape {
@@ -101,17 +122,21 @@ struct ExternalWatchScreen: View {
             }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
             }
         }.background(Color.black.ignoresSafeArea())
-        .overlay(alignment: .topLeading) {
+        .ignoresSafeArea(.container, edges: landscape ? .all : [])
+        .overlay(alignment: .top) {
             if landscape {
-                Button { dismiss() } label: { Image(systemName: "chevron.left").padding(12).background(.black.opacity(0.55), in: Circle()) }
+                Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 44, height: 44).background(.black.opacity(0.55), in: Circle()) }
+                    .accessibilityLabel("Закрыть видео")
                     .foregroundStyle(.white).padding(12)
             }
         }
         }
-        .task { await playback.start() }
+        .onAppear { playback.begin() }
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
         // Native fullscreen can hide this view without closing the watch session.
         .onDisappear { playback.saveProgress() }
-        .onChange(of: scenePhase) { phase in if phase != .active { playback.saveProgress(); playback.player.pause() } }
+        .onChange(of: scenePhase) { phase in if phase == .background { playback.saveProgress(); playback.player.pause() } }
     }
 }
 
