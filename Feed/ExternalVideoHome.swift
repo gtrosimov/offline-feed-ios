@@ -13,6 +13,7 @@ struct ExternalVideoHome: View {
     @State private var tab: Filter = .all
     @State private var picker = false
     @State private var player: ExternalVideo?
+    @State private var playbackSession: ExternalPlaybackSession?
     @State private var showSettings = false
     @State private var confirmCleanup = false
     @State private var confirmHistory = false
@@ -57,7 +58,10 @@ struct ExternalVideoHome: View {
                     else {
                         LazyVStack(spacing: 23) {
                             ForEach(visible) { video in
-                                Button { player = video } label: { ExternalVideoCard(video: video, progress: store.progress(video)) }.buttonStyle(.plain)
+                                Button {
+                                    playbackSession = ExternalPlaybackSession(video: video, store: store)
+                                    player = video
+                                } label: { ExternalVideoCard(video: video, progress: store.progress(video)) }.buttonStyle(.plain)
                             }
                         }
                     }
@@ -74,7 +78,12 @@ struct ExternalVideoHome: View {
             case .failure: store.message = "Папку открыть не удалось. Попробуй выбрать её ещё раз."
             }
         }
-        .fullScreenCover(item: $player) { video in ExternalWatchScreen(video: video, store: store) }
+        .fullScreenCover(item: $player, onDismiss: {
+            playbackSession?.stop()
+            playbackSession = nil
+        }) { _ in
+            if let session = playbackSession { ExternalWatchScreen(session: session) }
+        }
         .sheet(isPresented: $showSettings) { settingsSheet }
     }
 
