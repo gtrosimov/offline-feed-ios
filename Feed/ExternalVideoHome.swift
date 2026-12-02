@@ -12,7 +12,7 @@ struct ExternalVideoHome: View {
     @State private var search = ""
     @State private var tab: Filter = .all
     @State private var picker = false
-    @State private var player: ExternalVideo?
+    @State private var player: ExternalPlaybackSession?
     @State private var playbackSession: ExternalPlaybackSession?
     @State private var showSettings = false
     @State private var confirmCleanup = false
@@ -60,7 +60,7 @@ struct ExternalVideoHome: View {
                             ForEach(visible) { video in
                                 Button {
                                     playbackSession = ExternalPlaybackSession(video: video, store: store)
-                                    player = video
+                                    player = playbackSession
                                 } label: { ExternalVideoCard(video: video, progress: store.progress(video)) }.buttonStyle(.plain)
                             }
                         }
@@ -81,8 +81,8 @@ struct ExternalVideoHome: View {
         .fullScreenCover(item: $player, onDismiss: {
             playbackSession?.stop()
             playbackSession = nil
-        }) { _ in
-            if let session = playbackSession { ExternalWatchScreen(session: session) }
+        }) { session in
+            ExternalWatchScreen(session: session)
         }
         .sheet(isPresented: $showSettings) { settingsSheet }
     }
