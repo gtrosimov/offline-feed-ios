@@ -2,7 +2,7 @@ import AVFoundation
 import AVKit
 import SwiftUI
 
-@MainActor private final class ExternalPlaybackSession: ObservableObject {
+@MainActor final class ExternalPlaybackSession: ObservableObject {
     let player: AVPlayer
     let video: ExternalVideo
     private let store: ExternalVideoStore
@@ -70,12 +70,15 @@ struct ExternalWatchScreen: View {
     @StateObject private var playback: ExternalPlaybackSession
     let video: ExternalVideo
 
-    init(video: ExternalVideo, store: ExternalVideoStore) {
-        self.video = video; _playback = StateObject(wrappedValue: ExternalPlaybackSession(video: video, store: store))
+    init(session: ExternalPlaybackSession) {
+        self.video = session.video; _playback = StateObject(wrappedValue: session)
     }
 
     var body: some View {
+        GeometryReader { geometry in
+        let landscape = geometry.size.width > geometry.size.height
         VStack(spacing: 0) {
+            if !landscape {
             HStack {
                 Button { dismiss() } label: { Label("Назад", systemImage: "chevron.left").font(.subheadline.weight(.semibold)) }
                 Spacer()
@@ -85,18 +88,29 @@ struct ExternalWatchScreen: View {
                     }
                 } label: { Label("\(playback.speed, specifier: "%g")×", systemImage: "speedometer").font(.subheadline.weight(.semibold)) }
             }.padding(16).foregroundStyle(.white)
+            }
             ZStack {
                 Color.black
                 NativeExternalPlayer(player: playback.player)
                 if !playback.errorMessage.isEmpty { VStack(spacing: 12) { Image(systemName: "exclamationmark.triangle").font(.largeTitle); Text(playback.errorMessage).multilineTextAlignment(.center); Button("Закрыть") { dismiss() }.buttonStyle(.borderedProminent) }.padding(24).background(.black.opacity(0.9)) }
             }
+            if !landscape {
             VStack(alignment: .leading, spacing: 8) {
                 Text(video.title).font(.title3.bold()).lineLimit(3)
                 HStack(spacing: 8) { Image(systemName: "externaldrive.fill").foregroundStyle(.red); Text("С флешки · офлайн").font(.caption).foregroundStyle(.secondary); Spacer() }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            }
         }.background(Color.black.ignoresSafeArea())
+        .overlay(alignment: .topLeading) {
+            if landscape {
+                Button { dismiss() } label: { Image(systemName: "chevron.left").padding(12).background(.black.opacity(0.55), in: Circle()) }
+                    .foregroundStyle(.white).padding(12)
+            }
+        }
+        }
         .task { await playback.start() }
-        .onDisappear { playback.stop() }
+        // Native fullscreen can hide this view without closing the watch session.
+        .onDisappear { playback.saveProgress() }
         .onChange(of: scenePhase) { phase in if phase != .active { playback.saveProgress(); playback.player.pause() } }
     }
 }
